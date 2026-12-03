@@ -165,5 +165,6 @@ export interface PlayclipData {
   /** Multi-clip playables (animation/clips.ts); absent = a single video. */
   clips?: PlayclipClip[];
   /** Audio tracks and levels (animation/mix.ts); absent = one track, one clip at a time. */
-  audioMix?: AudioMix | null;
+  audioMix?: AudioMix | null;  /** Play muted from load, sound from the first tap; absent = hold the poster until the first tap. */
+  autoplay?: boolean;
 }
