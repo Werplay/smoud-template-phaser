@@ -31,6 +31,7 @@ import {
   Vars,
 } from './animation/vars';
 import { clipIdOf, endCardShift, inClip, nextClipAfter, onEndCard } from './animation/clips';
+import { onStartCard } from './animation/start-card';
 import { VIDEO_TRACK, mixAt, normalizeMix, type AudioMix, type MixVoice } from './animation/mix';
 import { AudioMixEngine } from './animation/audio-engine';
 import { languagesOf, localize, pickLanguage } from './animation/locale';
@@ -397,8 +398,9 @@ export class PlayclipScene extends Phaser.Scene {
   private orientation: Orientation = 'landscape';
   // The playable holds on its first frame until the first tap anywhere.
   private started = false;
+  // Sound is on (the first tap). With autoplay the video plays muted before it.
+  private soundOn = false;
   // Scene time (ms) of the first tap; animations hold their first frame before it.
-  private startedAt = 0;
   private posterHeld = false;
   // Completion is signalled to the network SDK exactly once (drives the SDK's
   // end hook, e.g. Mintegral's window.gameEnd()).
@@ -559,6 +561,11 @@ export class PlayclipScene extends Phaser.Scene {
     this.input.on('pointermove', this.onPointerMove, this);
     this.input.on('pointerup', this.onPointerUp, this);
 
+    // Autoplay: play muted now, sound on at the first tap (onPointerDown). A
+    // start card always waits for the tap (as in the preview).
+    if (this.playclipData.autoplay && !this.assets.some((a) => onStartCard(a as { onStartCard?: unknown })))
+      this.startPlayback(false);
+
     sdk.start();
     bindHeatmap();
     track('gameReady');
@@ -648,7 +655,8 @@ export class PlayclipScene extends Phaser.Scene {
 
     // A loaded-but-unplayed Phaser video renders nothing, so briefly play
     // (muted) to decode the first frame, then update() pauses on it as the
-    // poster. Playback proper begins on the first tap (see startPlayback).
+    // poster. Playback proper begins on the first tap (see startPlayback), or
+    // at once, muted, with autoplay.
     video.setMute(true);
     video.play(false);
   }
@@ -764,7 +772,7 @@ export class PlayclipScene extends Phaser.Scene {
       if (key && this.cache.video.exists(key)) {
         this.lastVideoKey = key;
         v.changeSource(key, true);
-        v.setMute(false);
+        if (this.soundOn) v.setMute(false);
       }
     }
     this.seekSrc(v, t);
@@ -778,7 +786,7 @@ export class PlayclipScene extends Phaser.Scene {
     this.lastVideoKey = key;
     // changeSource keeps playing if we're already started.
     this.video.changeSource(key, this.started);
-    if (this.started) this.video.setMute(false);
+    if (this.soundOn) this.video.setMute(false);
   }
 
   private layoutVideo(): void {
@@ -1583,10 +1591,13 @@ export class PlayclipScene extends Phaser.Scene {
     this.idleHints.input(this.time.now);
     // Sound needs a tap to start (iOS and autoplay rules).
     void this.audioEngine.resume();
+    // The poster: the first tap only starts the ad, with sound.
     if (!this.started) {
-      this.startPlayback();
+      this.startPlayback(true);
       return;
     }
+    // Autoplaying muted: the first tap turns the sound on and still counts.
+    if (!this.soundOn) this.enableSound();
     // Hit-test against each overlay's actual drawn rectangle (centre ± half its
     // display size) rather than Phaser's `currentlyOver`. A button is a Container
     // whose only sized child is a Graphics object, which reports no measurable
@@ -1709,19 +1720,27 @@ export class PlayclipScene extends Phaser.Scene {
     }
   }
 
-  private startPlayback(): void {
+  /** Start the ad: with sound (a tap on the poster) or muted (autoplay). */
+  private startPlayback(withSound: boolean): void {
     if (this.started) return;
     this.started = true;
-    this.startedAt = this.time.now;
     this.posterHeld = false;
     if (this.video) {
-      this.video.setMute(false);
-      this.sdkVolume = typeof sdk.volume === 'number' ? sdk.volume : 1;
-      this.video.setVolume(this.sdkVolume);
       // Resume from the held poster frame (or start, if not ready yet).
       this.video.setPaused(false);
       if (this.videoReady && !this.video.isPlaying()) this.video.play(false);
     }
+    if (withSound) this.enableSound();
+  }
+
+  /** Sound on: the video unmuted at the SDK volume; applyAudio starts the mix. */
+  private enableSound(): void {
+    if (this.soundOn) return;
+    this.soundOn = true;
+    if (!this.video) return;
+    this.video.setMute(false);
+    this.sdkVolume = typeof sdk.volume === 'number' ? sdk.volume : 1;
+    this.video.setVolume(this.sdkVolume);
   }
 
   // Signal end-of-playable to the network SDK exactly once. The SDK maps this to
@@ -1818,7 +1837,7 @@ export class PlayclipScene extends Phaser.Scene {
   // the engine (animation/audio-engine.ts) plays them through WebAudio, so
   // levels work on iOS and clips on different tracks play together.
   private applyAudio(t: number): void {
-    if (!this.started) {
+    if (!this.soundOn) {
       this.audioEngine.stopAll();
       return;
     }
@@ -2008,10 +2027,8 @@ export class PlayclipScene extends Phaser.Scene {
     const base = overlay.base;
     if (!base) return;
     const style = pickOriented(overlay.asset.style, this.orientation) as AnimStyle | undefined;
-    // Before the first tap the ad shows a poster: hold animations at frame 0.
-    const since = this.started
-      ? Math.max(0, (this.time.now - Math.max(overlay.appearedAt, this.startedAt)) / 1000)
-      : 0;
+    // Assets animate from when they appear, the poster before the first tap included.
+    const since = Math.max(0, (this.time.now - overlay.appearedAt) / 1000);
     const s = sampleAnimation(style, { sinceStart: since, untilEnd: end - t }, overlay.asset.id);
     const k = overlay.designScale;
     const root = overlay.root;
@@ -2171,14 +2188,15 @@ export class PlayclipScene extends Phaser.Scene {
   }
 
   resumeVideo(): void {
-    // Don't fight an active freeze hold (the SDK may resume on app foreground).
-    if (!this.rules.freeze) this.video?.setPaused(false);
+    // Don't fight an active freeze hold (the SDK may resume on app foreground),
+    // nor the poster held until the first tap.
+    if (!this.rules.freeze && !this.posterHeld) this.video?.setPaused(false);
   }
 
   setVolumeLevel(value: number): void {
     this.sdkVolume = Math.max(0, Math.min(1, value));
     if (!this.video) return;
-    if (value > 0 && this.started) this.video.setMute(false);
+    if (value > 0 && this.soundOn) this.video.setMute(false);
     // In the audio graph, the master carries the SDK volume (applyAudio).
     const el = (this.video as unknown as { video: HTMLVideoElement | null }).video;
     this.video.setVolume(el && this.audioEngine.videoRouted(el) ? 1 : value);
