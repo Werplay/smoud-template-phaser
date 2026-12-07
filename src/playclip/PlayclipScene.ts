@@ -1508,7 +1508,7 @@ export class PlayclipScene extends Phaser.Scene {
         g.fillRoundedRect(-w / 2, -h / 2, fw, h, Math.min(r, fw / 2));
       }
     };
-    return {
+    const overlay: Overlay = {
       asset,
       root: container,
       clicked: false,
@@ -1524,15 +1524,23 @@ export class PlayclipScene extends Phaser.Scene {
         const hPct = this.heightPct(asset, orientation);
         w = wPct ? wPct * rect.width : firstNumber(st.width, 200) * k;
         h = hPct ? hPct * rect.height : firstNumber(st.height, 20) * k;
+        // Pivot on the anchor and mirror the bar (it fills the other way),
+        // as buttons do: the container takes rotation, the drawing the flip.
         const c = this.centerOf(asset, rect, orientation);
-        container.setPosition(c.x, c.y);
+        const { ax, ay } = anchorOf(st);
+        const ox = (ax - 0.5) * w;
+        const oy = (ay - 0.5) * h;
+        container.setPosition(c.x + ox, c.y + oy);
         container.setSize(w, h);
         container.setAngle(st.rotation || 0);
+        g.setPosition(-ox, -oy).setScale(st.flipX ? -1 : 1, st.flipY ? -1 : 1);
+        overlay.anchorOffset = { x: ox, y: oy };
         const f = drawn < 0 ? 0 : drawn;
         drawn = -1;
         draw(f);
       },
     };
+    return overlay;
   }
 
   // Full-screen post-roll overlay shown when the clip ends (or within its time
