@@ -36,7 +36,18 @@ import { VIDEO_TRACK, mixAt, normalizeMix, type AudioMix, type MixVoice } from '
 import { AudioMixEngine } from './animation/audio-engine';
 import { languagesOf, localize, pickLanguage } from './animation/locale';
 import { TimelineRules } from './animation/timeline-rules';
-import { paddingOf } from './animation/text-fit';
+import { canvasMeasure, fitFontPx, fitText, paddingOf, type MeasureText } from './animation/text-fit';
+
+let fitMeasure: MeasureText | null | undefined;
+/**
+ * The designed font size (editor px), shrunk if the text overflows its
+ * designed box, as the editor and Preview do (animation/text-fit.ts).
+ */
+function fittedFontPx(content: string, designPx: number, style: AssetStyle, kind: 'text' | 'button'): number {
+  if (fitMeasure === undefined) fitMeasure = canvasMeasure();
+  if (!fitMeasure) return designPx;
+  return fitFontPx(fitText(content), designPx, style, kind, fitMeasure).px;
+}
 import {
   confettiAlpha,
   CONFETTI,
@@ -932,7 +943,7 @@ export class PlayclipScene extends Phaser.Scene {
     const st = (pickOriented(asset.style, orientation) || {}) as AssetStyle;
     const design = this.designVideoBounds(asset, orientation, st, rect);
     const scale = design.width > 0 ? rect.width / design.width : 1;
-    const baseFont = st.fontSize ?? 16;
+    const baseFont = fittedFontPx(asset.content || '', st.fontSize ?? 16, st, 'text');
     const fontSize = Math.max(1, baseFont * scale);
 
     // CSS order (vertical first), with the editor's default.
@@ -1295,7 +1306,7 @@ export class PlayclipScene extends Phaser.Scene {
         label.setText(asset.content || '');
         label.setStyle({
           fontFamily: st.fontFamily || 'Arial, sans-serif',
-          fontSize: `${Math.max(1, (st.fontSize || 20) * scale)}px`,
+          fontSize: `${Math.max(1, fittedFontPx(asset.content || '', st.fontSize || 20, st, 'button') * scale)}px`,
           color: st.color || '#ffffff',
           fontStyle: fontStyleString(st),
         });
