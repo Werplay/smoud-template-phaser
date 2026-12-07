@@ -93,6 +93,7 @@ import {
   shadowOffset,
   strokeOf,
   stylePadding,
+  verticalAlignShare,
   type GlowStyle,
 } from './animation/styles';
 import {
@@ -1011,6 +1012,16 @@ export class PlayclipScene extends Phaser.Scene {
       text.setShadow(o.x, o.y, rgba(d.color, d.opacity), d.blur * scale, true, true);
     } else {
       text.setShadow(0, 0, '#000000', 0, false, false);
+    }
+    // Vertical alignment: Phaser draws the lines from the top padding, so
+    // grow it by a share of the free height (measured at auto height, after
+    // the stroke, which adds to the line height). Overflowing text stays top.
+    const share = verticalAlignShare(st.verticalAlign);
+    if (share) {
+      text.setFixedSize(box.width, 0);
+      const free = Math.max(0, box.height - text.height);
+      text.setPadding(scaledPadX, scaledPadY + free * share, scaledPadX, scaledPadY);
+      text.setFixedSize(box.width, box.height);
     }
     if (st.gradient) {
       const g = gradientOf(st.gradient);
