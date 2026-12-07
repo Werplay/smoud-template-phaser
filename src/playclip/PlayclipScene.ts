@@ -36,7 +36,7 @@ import { VIDEO_TRACK, mixAt, normalizeMix, type AudioMix, type MixVoice } from '
 import { AudioMixEngine } from './animation/audio-engine';
 import { languagesOf, localize, pickLanguage } from './animation/locale';
 import { TimelineRules } from './animation/timeline-rules';
-import { borderPx, cssPx, drawCssBox, hasBorder, setTextBox } from './css-box';
+import { borderPx, cssPx, drawCssBox, hasBorder, roundRect, setTextBox } from './css-box';
 import { decorationOf, setDecoration } from './text-decoration';
 import { canvasMeasure, fitFontPx, fitText, paddingOf, type MeasureText } from './animation/text-fit';
 
@@ -1251,20 +1251,43 @@ export class PlayclipScene extends Phaser.Scene {
         const ox = (ax - 0.5) * boxW;
         const oy = (ay - 0.5) * boxH;
 
-        // Layer styles: redraw the image with its shadow/glow into a padded
-        // canvas (alpha-shaped, like the editor's filter: drop-shadow).
+        // Layer styles and the box: redraw the image into a padded canvas
+        // with its background, shadow/glow (alpha-shaped, like the editor's
+        // filter: drop-shadow), rounded corners and border.
         overlay.hitSize = undefined;
-        if ((st.shadow || st.outerGlow) && this.textures.exists(key)) {
-          const design = this.designVideoBounds(asset, orientation, st, rect);
-          const k = design.width > 0 ? rect.width / design.width : 1;
+        const design = this.designVideoBounds(asset, orientation, st, rect);
+        const k = design.width > 0 ? rect.width / design.width : 1;
+        const fill = textBackgroundColor(st.backgroundColor);
+        const border = hasBorder(st.borderStyle) ? borderPx(st.borderWidth) * k : 0;
+        const radius = cssPx(st.borderRadius, 0) * k;
+        if ((st.shadow || st.outerGlow || fill || border || radius > 0) && this.textures.exists(key)) {
           // Image shadows are drop-shadows in the editor: blur is a std. deviation.
           const blurK = k * DROP_SHADOW_BLUR_SCALE;
           const pad = stylePadding(st, k, DROP_SHADOW_BLUR_SCALE);
           const tex = this.styleCanvas(`fx-${key}`, boxW + pad * 2, boxH + pad * 2);
           const ctx = tex.context;
           const src = this.textures.get(key).getSourceImage() as CanvasImageSource;
+          // The picture fills the box inside the border, clipped to its
+          // corners (the editor rounds the <img> itself).
+          const iw = Math.max(1, boxW - border * 2);
+          const ih = Math.max(1, boxH - border * 2);
+          const ir = Math.max(0, radius - border);
+          // (Rounded once up front: a clip in drawAt would also cut away
+          // the shadow shadowPass casts outside it.)
+          let pic: CanvasImageSource = src;
+          if (ir > 0) {
+            const c = document.createElement('canvas');
+            c.width = Math.ceil(iw);
+            c.height = Math.ceil(ih);
+            const g = c.getContext('2d')!;
+            roundRect(g, 0, 0, iw, ih, ir);
+            g.clip();
+            g.drawImage(src, 0, 0, iw, ih);
+            pic = c;
+          }
           const drawAt = (target: CanvasRenderingContext2D, dx: number) =>
-            target.drawImage(src, pad + dx, pad, boxW, boxH);
+            target.drawImage(pic, pad + dx + border, pad + border, iw, ih);
+          if (fill) drawCssBox(ctx, pad, pad, boxW, boxH, { fill, radius, borderWidth: 0, borderColor: '' });
           if (st.outerGlow) {
             const g = glowOf(st.outerGlow);
             shadowPass(ctx, rgba(g.color, g.opacity), g.size * blurK, 0, 0, drawAt);
@@ -1275,6 +1298,13 @@ export class PlayclipScene extends Phaser.Scene {
             shadowPass(ctx, rgba(d.color, d.opacity), d.blur * blurK, o.x, o.y, drawAt);
           }
           drawAt(ctx, 0);
+          if (border)
+            drawCssBox(ctx, pad, pad, boxW, boxH, {
+              radius,
+              borderStyle: st.borderStyle,
+              borderWidth: border,
+              borderColor: st.borderColor || '#6366f1',
+            });
           tex.refresh();
           image.setTexture(tex.key);
           image.setDisplaySize(tex.width, tex.height);
