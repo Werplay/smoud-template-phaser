@@ -246,10 +246,13 @@ function textBackgroundColor(color: string | undefined): string | undefined {
   return color;
 }
 
+// Phaser's fontStyle opens the canvas font shorthand, so it carries the
+// style and the weight as CSS does ('italic 300'): every weight the editor
+// offers (100…900, bold), not just bold.
 function fontStyleString(style: AssetStyle): string {
   const parts: string[] = [];
-  if (style.fontWeight === 'bold' || style.fontWeight === '700') parts.push('bold');
   if (style.fontStyle === 'italic') parts.push('italic');
+  if (style.fontWeight && style.fontWeight !== 'normal') parts.push(style.fontWeight);
   return parts.join(' ') || 'normal';
 }
 
