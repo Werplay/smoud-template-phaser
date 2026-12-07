@@ -36,6 +36,7 @@ import { VIDEO_TRACK, mixAt, normalizeMix, type AudioMix, type MixVoice } from '
 import { AudioMixEngine } from './animation/audio-engine';
 import { languagesOf, localize, pickLanguage } from './animation/locale';
 import { TimelineRules } from './animation/timeline-rules';
+import { decorationOf, setDecoration } from './text-decoration';
 import { canvasMeasure, fitFontPx, fitText, paddingOf, type MeasureText } from './animation/text-fit';
 
 let fitMeasure: MeasureText | null | undefined;
@@ -956,6 +957,7 @@ export class PlayclipScene extends Phaser.Scene {
     const box = this.textBoxDimensions(asset, rect, orientation, st, scale);
 
     // {name} counters show their rolling value (see update()).
+    setDecoration(text, decorationOf(st.textDecoration));
     text.setText(
       fillCounters(asset.content || '', (n) => this.rolling.value(n, this.time.now)),
     );
@@ -1306,6 +1308,7 @@ export class PlayclipScene extends Phaser.Scene {
         );
         const scale = Number.isFinite(k) && k > 0 ? k : 1;
 
+        setDecoration(label, decorationOf(st.textDecoration));
         label.setText(asset.content || '');
         label.setStyle({
           fontFamily: st.fontFamily || 'Arial, sans-serif',
