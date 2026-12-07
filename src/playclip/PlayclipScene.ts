@@ -1387,7 +1387,8 @@ export class PlayclipScene extends Phaser.Scene {
         // Drawn on a canvas: glow → shadow → fill (colour or gradient) →
         // border, like the editor's CSS (canvas shadows follow box-shadow,
         // and the border keeps its style: dashed, dotted, double...).
-        const pad = stylePadding(st, 1);
+        // Designed in editor px: scaled with the box, like text and image styles.
+        const pad = stylePadding(st, scale);
         const tex = this.styleCanvas(`fx-btn-${asset.id}`, bw + pad * 2, bh + pad * 2);
         const ctx = tex.context;
         const shape = (target: CanvasRenderingContext2D, dx: number) => {
@@ -1397,12 +1398,12 @@ export class PlayclipScene extends Phaser.Scene {
         };
         if (st.outerGlow) {
           const g = glowOf(st.outerGlow);
-          shadowPass(ctx, rgba(g.color, g.opacity), g.size, 0, 0, shape);
+          shadowPass(ctx, rgba(g.color, g.opacity), g.size * scale, 0, 0, shape);
         }
         if (st.shadow) {
           const d = shadowOf(st.shadow);
-          const o = shadowOffset(d.angle, d.distance);
-          shadowPass(ctx, rgba(d.color, d.opacity), d.blur, o.x, o.y, shape);
+          const o = shadowOffset(d.angle, d.distance * scale);
+          shadowPass(ctx, rgba(d.color, d.opacity), d.blur * scale, o.x, o.y, shape);
         }
         let fill: string | CanvasGradient = st.backgroundColor || '#6d28d9';
         if (st.gradient) {
