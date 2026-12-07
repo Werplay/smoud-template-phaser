@@ -24,6 +24,7 @@ export interface AssetStyle {
   fontSize?: number;
   fontWeight?: string;
   fontStyle?: string;
+  textDecoration?: string;
   textAlign?: 'left' | 'center' | 'right';
   color?: string;
   backgroundColor?: string;
