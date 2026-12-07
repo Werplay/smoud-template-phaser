@@ -1379,6 +1379,10 @@ export class PlayclipScene extends Phaser.Scene {
         const bh = hPct ? hPct * rect.height : label.height + padY * 2;
         // A pill's radius is designed for its box: never more than half its side.
         const radius = Math.min(firstNumber(st.borderRadius, 8) * scale, bw / 2, bh / 2);
+        // The label sits in the box's content area, aligned like the editor's
+        // text-align (centred by default).
+        const slack = Math.max(0, bw / 2 - padX - label.width / 2);
+        label.setX(st.textAlign === 'left' ? -slack : st.textAlign === 'right' ? slack : 0);
 
         // Drawn on a canvas: glow → shadow → fill (colour or gradient) →
         // border, like the editor's CSS (canvas shadows follow box-shadow,
