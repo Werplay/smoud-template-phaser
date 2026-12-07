@@ -31,6 +31,7 @@ export interface AssetStyle {
   padding?: string;
   borderRadius?: string;
   fontFamily?: string;
+  borderStyle?: string;
   borderColor?: string;
   borderWidth?: string;
   width?: string;
