@@ -229,6 +229,20 @@ export function stylePadding(s: LayerStyles, k = 1, blurScale = 1): number {
 }
 
 /**
+ * A text's vertical alignment (style.verticalAlign) as a share of the free
+ * height above the lines: 0 top (default), 0.5 middle, 1 bottom. Text that
+ * overflows its box stays at the top.
+ */
+export function verticalAlignShare(v: string | undefined): number {
+  return v === 'middle' ? 0.5 : v === 'bottom' ? 1 : 0;
+}
+
+/** The same as CSS `align-content` on the text box (block layout). */
+export function cssAlignContent(v: string | undefined): string | undefined {
+  return v === 'middle' ? 'center' : v === 'bottom' ? 'end' : undefined;
+}
+
+/**
  * Gradient text with an outline/shadow, matching canvas order (stroke and
  * shadow under the fill): the element repeats its text in a ::before layer
  * (from data-text) carrying --pc-stroke / --pc-shadow, and the gradient
@@ -245,12 +259,14 @@ export const GRADIENT_TEXT_CSS = `
   z-index: -1;
   box-sizing: border-box;
   padding: inherit;
+  align-content: inherit;
   color: transparent;
   -webkit-text-stroke: var(--pc-stroke, 0 transparent);
   text-shadow: var(--pc-shadow, none);
   pointer-events: none;
 }
 .pc-gradient-fill {
+  align-content: inherit;
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
