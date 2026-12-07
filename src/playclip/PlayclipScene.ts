@@ -36,7 +36,7 @@ import { VIDEO_TRACK, mixAt, normalizeMix, type AudioMix, type MixVoice } from '
 import { AudioMixEngine } from './animation/audio-engine';
 import { languagesOf, localize, pickLanguage } from './animation/locale';
 import { TimelineRules } from './animation/timeline-rules';
-import { borderPx, cssPx, hasBorder, setTextBox } from './css-box';
+import { borderPx, cssPx, drawCssBox, hasBorder, setTextBox } from './css-box';
 import { decorationOf, setDecoration } from './text-decoration';
 import { canvasMeasure, fitFontPx, fitText, paddingOf, type MeasureText } from './animation/text-fit';
 
@@ -1299,12 +1299,10 @@ export class PlayclipScene extends Phaser.Scene {
     // takes the flip (so mirroring never moves the button).
     const container = this.add.container(0, 0).setDepth(layerOf(asset));
     const box = this.add.container(0, 0);
-    const graphics = this.add.graphics();
-    // Canvas-drawn background, used instead of `graphics` when the button has
-    // layer styles (shadow, glow, gradient).
+    // Canvas-drawn background (css-box.ts).
     let styledBg: Phaser.GameObjects.Image | undefined;
     const label = this.add.text(0, 0, asset.content || '', { fontSize: '20px' }).setOrigin(0.5);
-    box.add([graphics, label]);
+    box.add(label);
     container.add(box);
 
     const overlay: Overlay = {
@@ -1342,9 +1340,9 @@ export class PlayclipScene extends Phaser.Scene {
         }
 
         // CSS order (vertical first), with the editor's default.
-        const pad = paddingOf(st.padding || '12px 24px');
-        const padX = pad.x * scale;
-        const padY = pad.y * scale;
+        const cssPad = paddingOf(st.padding || '12px 24px');
+        const padX = cssPad.x * scale;
+        const padY = cssPad.y * scale;
         const wPct = this.widthPct(asset, orientation);
         const hPct = this.heightPct(asset, orientation);
         const bw = wPct ? wPct * rect.width : label.width + padX * 2;
@@ -1352,67 +1350,49 @@ export class PlayclipScene extends Phaser.Scene {
         // A pill's radius is designed for its box: never more than half its side.
         const radius = Math.min(firstNumber(st.borderRadius, 8) * scale, bw / 2, bh / 2);
 
-        graphics.clear();
-        const fillColor = cssColorToInt(st.backgroundColor) ?? 0x6d28d9;
-        const borderColor = cssColorToInt(st.borderColor);
-        const borderWidth = firstNumber(st.borderWidth, 2) * scale;
-        if (st.shadow || st.outerGlow || st.gradient) {
-          // Layer styles: draw glow → shadow → fill (colour or gradient) →
-          // border into a padded canvas; canvas shadows follow CSS box-shadow.
-          const pad = stylePadding(st, 1);
-          const tex = this.styleCanvas(`fx-btn-${asset.id}`, bw + pad * 2, bh + pad * 2);
-          const ctx = tex.context;
-          const shape = (target: CanvasRenderingContext2D, dx: number) => {
-            roundRectPath(target, pad + dx, pad, bw, bh, radius);
-            target.fillStyle = '#000';
-            target.fill();
-          };
-          if (st.outerGlow) {
-            const g = glowOf(st.outerGlow);
-            shadowPass(ctx, rgba(g.color, g.opacity), g.size, 0, 0, shape);
-          }
-          if (st.shadow) {
-            const d = shadowOf(st.shadow);
-            const o = shadowOffset(d.angle, d.distance);
-            shadowPass(ctx, rgba(d.color, d.opacity), d.blur, o.x, o.y, shape);
-          }
-          roundRectPath(ctx, pad, pad, bw, bh, radius);
-          if (st.gradient) {
-            const g = gradientOf(st.gradient);
-            const line = gradientLine(g.angle, bw, bh);
-            const fill = ctx.createLinearGradient(
-              pad + line.x0,
-              pad + line.y0,
-              pad + line.x1,
-              pad + line.y1,
-            );
-            fill.addColorStop(0, g.from);
-            fill.addColorStop(1, g.to);
-            ctx.fillStyle = fill;
-          } else {
-            ctx.fillStyle = st.backgroundColor || '#6d28d9';
-          }
-          ctx.fill();
-          if (borderColor !== undefined) {
-            ctx.lineWidth = borderWidth;
-            ctx.strokeStyle = st.borderColor!;
-            ctx.stroke();
-          }
-          tex.refresh();
-          if (!styledBg) {
-            styledBg = this.add.image(0, 0, tex.key);
-            box.addAt(styledBg, 0);
-          }
-          styledBg.setTexture(tex.key).setOrigin(0.5).setVisible(true);
-        } else {
-          styledBg?.setVisible(false);
-          graphics.fillStyle(fillColor, 1);
-          graphics.fillRoundedRect(-bw / 2, -bh / 2, bw, bh, radius);
-          if (borderColor !== undefined) {
-            graphics.lineStyle(borderWidth, borderColor, 1);
-            graphics.strokeRoundedRect(-bw / 2, -bh / 2, bw, bh, radius);
-          }
+        // Drawn on a canvas: glow → shadow → fill (colour or gradient) →
+        // border, like the editor's CSS (canvas shadows follow box-shadow,
+        // and the border keeps its style: dashed, dotted, double...).
+        const pad = stylePadding(st, 1);
+        const tex = this.styleCanvas(`fx-btn-${asset.id}`, bw + pad * 2, bh + pad * 2);
+        const ctx = tex.context;
+        const shape = (target: CanvasRenderingContext2D, dx: number) => {
+          roundRectPath(target, pad + dx, pad, bw, bh, radius);
+          target.fillStyle = '#000';
+          target.fill();
+        };
+        if (st.outerGlow) {
+          const g = glowOf(st.outerGlow);
+          shadowPass(ctx, rgba(g.color, g.opacity), g.size, 0, 0, shape);
         }
+        if (st.shadow) {
+          const d = shadowOf(st.shadow);
+          const o = shadowOffset(d.angle, d.distance);
+          shadowPass(ctx, rgba(d.color, d.opacity), d.blur, o.x, o.y, shape);
+        }
+        let fill: string | CanvasGradient = st.backgroundColor || '#6d28d9';
+        if (st.gradient) {
+          const g = gradientOf(st.gradient);
+          const line = gradientLine(g.angle, bw, bh);
+          fill = ctx.createLinearGradient(pad + line.x0, pad + line.y0, pad + line.x1, pad + line.y1);
+          fill.addColorStop(0, g.from);
+          fill.addColorStop(1, g.to);
+        }
+        // A border only with a border style, as in CSS (a colour and width
+        // alone draw nothing in the editor).
+        drawCssBox(ctx, pad, pad, bw, bh, {
+          fill,
+          radius,
+          borderStyle: st.borderStyle,
+          borderWidth: borderPx(st.borderWidth) * scale,
+          borderColor: st.borderColor || st.color || '#ffffff',
+        });
+        tex.refresh();
+        if (!styledBg) {
+          styledBg = this.add.image(0, 0, tex.key);
+          box.addAt(styledBg, 0);
+        }
+        styledBg.setTexture(tex.key).setOrigin(0.5);
 
         const c = this.centerOf(asset, rect, orientation);
         const { ax, ay } = anchorOf(st);
