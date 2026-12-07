@@ -36,6 +36,7 @@ import { VIDEO_TRACK, mixAt, normalizeMix, type AudioMix, type MixVoice } from '
 import { AudioMixEngine } from './animation/audio-engine';
 import { languagesOf, localize, pickLanguage } from './animation/locale';
 import { TimelineRules } from './animation/timeline-rules';
+import { borderPx, cssPx, hasBorder, setTextBox } from './css-box';
 import { decorationOf, setDecoration } from './text-decoration';
 import { canvasMeasure, fitFontPx, fitText, paddingOf, type MeasureText } from './animation/text-fit';
 
@@ -950,11 +951,28 @@ export class PlayclipScene extends Phaser.Scene {
     const baseFont = fittedFontPx(asset.content || '', st.fontSize ?? 16, st, 'text');
     const fontSize = Math.max(1, baseFont * scale);
 
+    // A border takes room inside the box, as in CSS (border-box).
+    const border = hasBorder(st.borderStyle) ? borderPx(st.borderWidth) * scale : 0;
     // CSS order (vertical first), with the editor's default.
     const { x: padX, y: padY } = paddingOf(st.padding || '8px 12px');
-    const scaledPadX = padX * scale;
-    const scaledPadY = padY * scale;
+    const scaledPadX = padX * scale + border;
+    const scaledPadY = padY * scale + border;
     const box = this.textBoxDimensions(asset, rect, orientation, st, scale);
+    // Background and border with the editor's corners and border style
+    // (Phaser's own backgroundColor is a plain rectangle).
+    const fill = textBackgroundColor(st.backgroundColor);
+    setTextBox(
+      text,
+      fill || border
+        ? {
+            fill,
+            radius: cssPx(st.borderRadius, 0) * scale,
+            borderStyle: st.borderStyle,
+            borderWidth: border,
+            borderColor: st.borderColor || st.color || '#ffffff',
+          }
+        : undefined,
+    );
 
     // {name} counters show their rolling value (see update()).
     setDecoration(text, decorationOf(st.textDecoration));
@@ -967,7 +985,8 @@ export class PlayclipScene extends Phaser.Scene {
       color: st.color || '#ffffff',
       fontStyle: fontStyleString(st),
       align: st.textAlign || 'center',
-      backgroundColor: textBackgroundColor(st.backgroundColor),
+      // Drawn by setTextBox (rounded, with the border) instead.
+      backgroundColor: undefined,
     });
     text.setPadding(scaledPadX, scaledPadY, scaledPadX, scaledPadY);
     text.setWordWrapWidth(Math.max(1, box.width - scaledPadX * 2), true);
@@ -1175,7 +1194,6 @@ export class PlayclipScene extends Phaser.Scene {
         color: style.color || '#ffffff',
         fontStyle: fontStyleString(style),
         align: style.textAlign || 'center',
-        backgroundColor: textBackgroundColor(style.backgroundColor),
       })
       .setOrigin(0.5)
       .setDepth(layerOf(asset));
