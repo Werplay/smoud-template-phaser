@@ -36,6 +36,7 @@ import { VIDEO_TRACK, mixAt, normalizeMix, type AudioMix, type MixVoice } from '
 import { AudioMixEngine } from './animation/audio-engine';
 import { languagesOf, localize, pickLanguage } from './animation/locale';
 import { TimelineRules } from './animation/timeline-rules';
+import { paddingOf } from './animation/text-fit';
 import {
   confettiAlpha,
   CONFETTI,
@@ -116,20 +117,6 @@ function firstNumber(input: string | number | undefined, fallback: number): numb
   if (!input) return fallback;
   const match = String(input).match(/-?\d+(\.\d+)?/);
   return match ? parseFloat(match[0]) : fallback;
-}
-
-// Parse CSS padding shorthand (e.g. "8px 12px" -> { x: 8, y: 12 }).
-function paddingXY(
-  padding: string | undefined,
-  fallbackX: number,
-  fallbackY: number,
-): { x: number; y: number } {
-  if (!padding) return { x: fallbackX, y: fallbackY };
-  const nums = String(padding).match(/-?\d+(\.\d+)?/g);
-  if (!nums || nums.length === 0) return { x: fallbackX, y: fallbackY };
-  const x = parseFloat(nums[0]);
-  const y = nums.length > 1 ? parseFloat(nums[1]) : x;
-  return { x, y };
 }
 
 // Fit (natW x natH) inside (W x H) preserving aspect ratio, centered —
@@ -948,7 +935,8 @@ export class PlayclipScene extends Phaser.Scene {
     const baseFont = st.fontSize ?? 16;
     const fontSize = Math.max(1, baseFont * scale);
 
-    const { x: padX, y: padY } = paddingXY(st.padding, 8, 12);
+    // CSS order (vertical first), with the editor's default.
+    const { x: padX, y: padY } = paddingOf(st.padding || '8px 12px');
     const scaledPadX = padX * scale;
     const scaledPadY = padY * scale;
     const box = this.textBoxDimensions(asset, rect, orientation, st, scale);
@@ -1318,8 +1306,10 @@ export class PlayclipScene extends Phaser.Scene {
           label.setStroke('#000000', 0);
         }
 
-        const padX = (firstNumber(st.padding, 16) || 16) * scale;
-        const padY = Math.max(8 * scale, padX * 0.6);
+        // CSS order (vertical first), with the editor's default.
+        const pad = paddingOf(st.padding || '12px 24px');
+        const padX = pad.x * scale;
+        const padY = pad.y * scale;
         const wPct = this.widthPct(asset, orientation);
         const hPct = this.heightPct(asset, orientation);
         const bw = wPct ? wPct * rect.width : label.width + padX * 2;
