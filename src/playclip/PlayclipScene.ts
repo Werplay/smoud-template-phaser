@@ -248,6 +248,11 @@ function textBackgroundColor(color: string | undefined): string | undefined {
   return color;
 }
 
+// The editor's defaults for unset fields (text-asset / button-asset), so an
+// asset without them (e.g. made through the MCP) exports as it was designed:
+// texts black, button labels bold at 16px.
+const TEXT_DEFAULT_COLOR = '#000000';
+
 // Phaser's fontStyle opens the canvas font shorthand, so it carries the
 // style and the weight as CSS does ('italic 300'): every weight the editor
 // offers (100…900, bold), not just bold.
@@ -982,7 +987,7 @@ export class PlayclipScene extends Phaser.Scene {
     text.setStyle({
       fontFamily: st.fontFamily || 'Arial, sans-serif',
       fontSize: `${fontSize}px`,
-      color: st.color || '#ffffff',
+      color: st.color || TEXT_DEFAULT_COLOR,
       fontStyle: fontStyleString(st),
       align: st.textAlign || 'center',
       // Drawn by setTextBox (rounded, with the border) instead.
@@ -1191,7 +1196,7 @@ export class PlayclipScene extends Phaser.Scene {
       .text(0, 0, asset.content || '', {
         fontFamily: style.fontFamily || 'Arial, sans-serif',
         fontSize: `${style.fontSize ?? 16}px`,
-        color: style.color || '#ffffff',
+        color: style.color || TEXT_DEFAULT_COLOR,
         fontStyle: fontStyleString(style),
         align: style.textAlign || 'center',
       })
@@ -1358,9 +1363,9 @@ export class PlayclipScene extends Phaser.Scene {
         label.setText(asset.content || '');
         label.setStyle({
           fontFamily: st.fontFamily || 'Arial, sans-serif',
-          fontSize: `${Math.max(1, fittedFontPx(asset.content || '', st.fontSize || 20, st, 'button') * scale)}px`,
+          fontSize: `${Math.max(1, fittedFontPx(asset.content || '', st.fontSize || 16, st, 'button') * scale)}px`,
           color: st.color || '#ffffff',
-          fontStyle: fontStyleString(st),
+          fontStyle: fontStyleString({ ...st, fontWeight: st.fontWeight || 'bold' }),
         });
         if (st.stroke) {
           const sk = strokeOf(st.stroke);
