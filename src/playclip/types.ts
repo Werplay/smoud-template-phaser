@@ -82,6 +82,7 @@ export interface AudioAction {
   isActive?: boolean;
   muteVideo?: boolean;       // When true (default), mutes video while this asset plays
   playDuringFreeze?: boolean; // When true, audio continues playing during a freeze control
+  freeRunning?: boolean;     // Continuous music: loops on whatever the timeline does (animation/mix.ts)
   fadeIn?: number;           // Seconds of fade at the clip's start (animation/mix.ts)
   fadeOut?: number;          // Seconds of fade before its end
   sourceOffset?: number;     // Seconds into the file where the clip starts

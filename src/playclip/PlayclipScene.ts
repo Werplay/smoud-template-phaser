@@ -32,7 +32,7 @@ import {
 } from './animation/vars';
 import { clipIdOf, endCardShift, inClip, nextClipAfter, onEndCard } from './animation/clips';
 import { onStartCard } from './animation/start-card';
-import { VIDEO_TRACK, mixAt, normalizeMix, type AudioMix, type MixVoice } from './animation/mix';
+import { VIDEO_TRACK, carriedMusic, mixAt, normalizeMix, type AudioMix, type MixVoice } from './animation/mix';
 import { AudioMixEngine } from './animation/audio-engine';
 import { languagesOf, localize, pickLanguage } from './animation/locale';
 import { TimelineRules } from './animation/timeline-rules';
@@ -420,6 +420,10 @@ export class PlayclipScene extends Phaser.Scene {
   private audioMix: AudioMix = normalizeMix(null);
   private mixVoices: { asset: PlayclipAsset; voice: MixVoice }[] = [];
   private audioEngine = new AudioMixEngine();
+  /** Continuous music of a clip played before, still going (see switchClip). */
+  private carried: MixVoice[] = [];
+  /** The network SDK paused the ad (pauseVideo). */
+  private sdkPaused = false;
   private videoMutedForAudio = false;
   /** The network SDK's volume (0…1). */
   private sdkVolume = 1;
@@ -552,6 +556,7 @@ export class PlayclipScene extends Phaser.Scene {
             sourceOffset: aa.sourceOffset,
             isActive: aa.isActive,
             playDuringFreeze: aa.playDuringFreeze,
+            freeRunning: aa.freeRunning,
           },
         };
       });
@@ -773,7 +778,10 @@ export class PlayclipScene extends Phaser.Scene {
     const v = this.video;
     if (!v || !this.clips.some((c) => c.id === id)) return;
     const changed = id !== this.activeClip;
+    const music = this.clipVoices().filter((x) => this.audioEngine.holds(x.id));
+    this.carried = [];
     this.useClip(id, t);
+    this.carried = carriedMusic(music, this.clipVoices(), this.audioMix);
     this.videoEnded = false;
     this.overlays.forEach((o) => (o.clicked = false));
     if (changed) {
@@ -1897,6 +1905,13 @@ export class PlayclipScene extends Phaser.Scene {
 
   // --- Audio playback -----------------------------------------------------
 
+  /** The playing clip's audio, and the music carried into it. */
+  private clipVoices(): MixVoice[] {
+    return this.mixVoices
+      .filter((x) => this.inActiveClip(x.asset) || this.carried.includes(x.voice))
+      .map((x) => x.voice);
+  }
+
   // The mixer (animation/mix.ts) says which clips sound and how loud at t;
   // the engine (animation/audio-engine.ts) plays them through WebAudio, so
   // levels work on iOS and clips on different tracks play together.
@@ -1910,11 +1925,21 @@ export class PlayclipScene extends Phaser.Scene {
     // A freeze holds the playhead: only clips that play during freezes sound,
     // and they run on while it holds.
     const frozen = !!this.rules.freeze && videoPaused;
-    const playing = !videoPaused || this.videoEnded || frozen;
-    const voices = this.mixVoices.filter((x) => this.inActiveClip(x.asset)).map((x) => x.voice);
-    const frame = mixAt(voices, this.audioMix, t, { frozen });
+    const held = this.sdkPaused && videoPaused;
+    const playing = !held && (!videoPaused || this.videoEnded || frozen);
+    // Continuous music stops with the video, unless an end card plays on.
+    const musicOver = this.videoEnded && !this.getPostRollConfig();
+    // Paused: "no clips" rather than "not playing", so continuous music goes
+    // on from its own place afterwards, not from the playhead's.
+    const voices = playing
+      ? this.clipVoices().filter((x) => !(musicOver && x.freeRunning))
+      : [];
+    const frame = mixAt(voices, this.audioMix, t, {
+      frozen,
+      started: (id) => this.audioEngine.holds(id),
+    });
     frame.master *= this.sdkVolume;
-    this.audioEngine.sync(frame, { playing, hold: frozen });
+    this.audioEngine.sync(frame, { playing: true, hold: frozen });
     // The master (SDK volume included) is global: it sets the video's sound too.
     this.applyVideoLevel((frame.tracks.get(VIDEO_TRACK) ?? 1) * frame.master);
   }
@@ -2248,10 +2273,12 @@ export class PlayclipScene extends Phaser.Scene {
   // --- Public controls (driven by Game / SDK events) ----------------------
 
   pauseVideo(): void {
+    this.sdkPaused = true;
     this.video?.setPaused(true);
   }
 
   resumeVideo(): void {
+    this.sdkPaused = false;
     // Don't fight an active freeze hold (the SDK may resume on app foreground),
     // nor the poster held until the first tap.
     if (!this.rules.freeze && !this.posterHeld) this.video?.setPaused(false);
