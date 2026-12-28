@@ -27,6 +27,10 @@ interface Running {
   from: number;
   speed: number;
   loop: boolean;
+  /** Continuous music (MixVoice.freeRunning), as of the last sync. */
+  free: boolean;
+  /** A free-running clip's fade in is over; it doesn't play again. */
+  fadedIn: boolean;
 }
 
 /** meter() id of the summed output. */
@@ -119,6 +123,8 @@ export class AudioMixEngine {
   private buffers = new Map<string, AudioBuffer>();
   private urls = new Map<string, string>();
   private running = new Map<string, Running>();
+  /** Where interrupted free-running clips were (s into the file, not wrapped): they go on from there. */
+  private parked = new Map<string, { pos: number; fadedIn: boolean }>();
   private video: { el: HTMLMediaElement; node: MediaElementAudioSourceNode } | null = null;
   private disposed = false;
 
@@ -174,6 +180,7 @@ export class AudioMixEngine {
     if (buffer) {
       this.buffers.set(id, buffer);
       this.stop(id); // restart from the new audio
+      this.parked.delete(id);
     } else {
       this.buffers.delete(id);
       console.warn(`PlayClip audio: couldn't ${bytes ? 'decode' : 'load'} the audio of "${id}"; it won't play.`);
@@ -189,6 +196,7 @@ export class AudioMixEngine {
   /** Drop a deleted clip. */
   forget(id: string): void {
     this.stop(id);
+    this.parked.delete(id);
     this.buffers.delete(id);
     this.urls.delete(id);
   }
@@ -239,9 +247,27 @@ export class AudioMixEngine {
     r.gain.disconnect();
   }
 
-  /** Stop every clip (pause, seek away, leave the editor). */
+  /** Where a running clip is now, and whether its fade in is over. */
+  private placeOf(r: Running): { pos: number; fadedIn: boolean } {
+    return { pos: r.from + (this.ctx!.currentTime - r.at) * r.speed, fadedIn: r.fadedIn };
+  }
+
+  /** A continuous clip has started and hasn't been stopped for good (it sounds, or keeps its place). */
+  holds(id: string): boolean {
+    return this.running.has(id) || this.parked.has(id);
+  }
+
+  /** Stop a clip for now: a free-running one keeps its place. */
+  private interrupt(id: string): void {
+    const r = this.running.get(id);
+    if (r?.free) this.parked.set(id, this.placeOf(r));
+    this.stop(id);
+  }
+
+  /** Stop every clip (pause, seek away, leave the editor); all start at the playhead again. */
   stopAll(): void {
     Array.from(this.running.keys()).forEach((id) => this.stop(id));
+    this.parked.clear();
   }
 
   /**
@@ -273,6 +299,10 @@ export class AudioMixEngine {
    * resync. `playing` false stops every clip but keeps the levels. `hold`:
    * the playhead stands still while sound goes on (a freeze, a button
    * waiting for its tap), so running clips aren't pulled back to it.
+   * Free-running clips never are: they start at the playhead, then play on
+   * whatever the playhead does. One that leaves the frame (a passing pause)
+   * goes on from its own place when it's back, wherever the playhead went;
+   * only `playing` false makes it start at the playhead again.
    */
   sync(frame: MixFrame, { playing, hold = false }: { playing: boolean; hold?: boolean }): void {
     const ctx = this.context();
@@ -284,10 +314,14 @@ export class AudioMixEngine {
       this.ramp(t.gain.gain, g);
       if (t.pan) this.ramp(t.pan.pan, frame.pans.get(id) ?? 0);
     });
+    if (!playing) {
+      this.stopAll();
+      return;
+    }
     // A suspended context's clock stands still: starting clips there would
     // only pile up restarts. They start once it runs.
-    if (!playing || ctx.state !== 'running') {
-      this.stopAll();
+    if (ctx.state !== 'running') {
+      Array.from(this.running.keys()).forEach((id) => this.interrupt(id));
       return;
     }
     const wanted = new Set<string>();
@@ -296,12 +330,24 @@ export class AudioMixEngine {
       const track = this.track(v.trackId);
       if (!buffer || !track) continue;
       const dur = buffer.duration;
-      // Played out (or all but a sliver: restarting that would just click).
-      if (!v.loop && v.offset >= dur - 0.05) continue;
-      wanted.add(v.id);
-      const pos = v.loop ? v.offset % dur : v.offset;
       const r = this.running.get(v.id);
-      if (r && r.trackId === v.trackId && r.speed === v.speed && r.loop === v.loop) {
+      const same = !!r && r.trackId === v.trackId && r.speed === v.speed && r.loop === v.loop;
+      if (r) r.free = !!v.freeRunning;
+      if (r && same && v.freeRunning) {
+        wanted.add(v.id);
+        r.fadedIn ||= v.gain >= v.freeRunning.gain - 1e-3;
+        this.ramp(r.gain.gain, r.fadedIn ? v.freeRunning.gain : v.gain);
+        continue;
+      }
+      // Continuous music goes on from its own place, everything else (and
+      // music that hasn't sounded yet) from the playhead's.
+      const place = v.freeRunning ? (r ? this.placeOf(r) : this.parked.get(v.id)) : undefined;
+      const offset = place?.pos ?? v.offset;
+      // Played out (or all but a sliver: restarting that would just click).
+      if (!v.loop && offset >= dur - 0.05) continue;
+      wanted.add(v.id);
+      const pos = v.loop ? offset % dur : offset;
+      if (r && same) {
         if (hold) {
           this.ramp(r.gain.gain, v.gain);
           continue;
@@ -315,21 +361,33 @@ export class AudioMixEngine {
         }
       }
       this.stop(v.id);
+      this.parked.delete(v.id);
       const src = ctx.createBufferSource();
       src.buffer = buffer;
       src.loop = v.loop;
       src.playbackRate.value = v.speed;
       const gain = ctx.createGain();
-      gain.gain.value = v.gain;
+      const fadedIn = !!place?.fadedIn;
+      gain.gain.value = fadedIn && v.freeRunning ? v.freeRunning.gain : v.gain;
       src.connect(gain).connect(track.gain);
       src.onended = () => {
         if (this.running.get(v.id)?.src === src) this.running.delete(v.id);
       };
       src.start(0, pos);
-      this.running.set(v.id, { src, gain, trackId: v.trackId, at: ctx.currentTime, from: pos, speed: v.speed, loop: v.loop });
+      this.running.set(v.id, {
+        src,
+        gain,
+        trackId: v.trackId,
+        at: ctx.currentTime,
+        from: pos,
+        speed: v.speed,
+        loop: v.loop,
+        free: !!v.freeRunning,
+        fadedIn,
+      });
     }
     Array.from(this.running.keys()).forEach((id) => {
-      if (!wanted.has(id)) this.stop(id);
+      if (!wanted.has(id)) this.interrupt(id);
     });
   }
 

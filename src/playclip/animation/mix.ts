@@ -48,6 +48,11 @@ export interface MixVoice {
   /** false = the clip is switched off. */
   isActive?: boolean;
   playDuringFreeze?: boolean;
+  /**
+   * Continuous music: comes in at `start`, then loops on its own, whatever the
+   * timeline does (loops, seeks, freezes, its own `end`), until playing stops.
+   */
+  freeRunning?: boolean;
 }
 
 /** A clip sounding at time t. */
@@ -60,6 +65,13 @@ export interface ActiveVoice {
   offset: number;
   speed: number;
   loop: boolean;
+  /**
+   * Set on a free-running clip: a sounding one isn't pulled back to `offset`.
+   * `gain` is its level once faded in: the fade in plays only once (the
+   * playhead looping back to the start must not dip the music again), and
+   * there is no fade out (it has no end on the timeline).
+   */
+  freeRunning?: { gain: number };
 }
 
 export const DEFAULT_CLIP_VOLUME = 0.5;
@@ -172,6 +184,25 @@ export function fadeAt(voice: Pick<MixVoice, 'start' | 'end' | 'fadeIn' | 'fadeO
 export interface MixState {
   /** A freeze holds the video: only clips that play during freezes sound. */
   frozen?: boolean;
+  /** Whether continuous music has started (AudioMixEngine.holds): it then plays before its start too. */
+  started?: (id: string) => boolean;
+}
+
+/**
+ * The continuous music that plays on when the playable moves to another video
+ * clip: what was `playing`, less what the new clip's own (`next`) continuous
+ * music replaces (one on the same mixer track).
+ */
+export function carriedMusic<T extends MixVoice>(
+  playing: readonly T[],
+  next: readonly MixVoice[],
+  mix: AudioMix,
+): T[] {
+  const ids = new Set(next.map((v) => v.id));
+  const taken = new Set(
+    next.filter((v) => v.freeRunning && v.isActive !== false).map((v) => trackIdOf(v, mix)),
+  );
+  return playing.filter((v) => v.freeRunning && !ids.has(v.id) && !taken.has(trackIdOf(v, mix)));
 }
 
 /** The clips sounding at t, in the order given (assets order). */
@@ -183,17 +214,24 @@ export function voicesAt(
 ): ActiveVoice[] {
   const out: ActiveVoice[] = [];
   for (const v of voices) {
-    if (v.isActive === false || t < v.start || t > v.end) continue;
+    if (v.isActive === false) continue;
+    if (v.freeRunning) {
+      if (t < v.start && !state.started?.(v.id)) continue;
+    } else {
+      if (t < v.start || t > v.end) continue;
+      if (state.frozen && v.playDuringFreeze !== true) continue;
+    }
     const trackId = trackIdOf(v, mix);
-    if (state.frozen && v.playDuringFreeze !== true) continue;
     const speed = numOr(v.speed, 1) || 1;
+    const volume = Math.max(0, Math.min(1, numOr(v.volume, DEFAULT_CLIP_VOLUME)));
     out.push({
       id: v.id,
       trackId,
-      gain: Math.max(0, Math.min(1, numOr(v.volume, DEFAULT_CLIP_VOLUME))) * fadeAt(v, t),
+      gain: volume * fadeAt(v.freeRunning ? { ...v, end: Infinity, fadeOut: 0 } : v, t),
       offset: Math.max(0, numOr(v.sourceOffset, 0) + (t - v.start) * speed),
       speed,
-      loop: !!v.loop,
+      loop: !!v.loop || !!v.freeRunning,
+      ...(v.freeRunning ? { freeRunning: { gain: volume } } : {}),
     });
   }
   return out;
